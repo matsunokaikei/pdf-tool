@@ -1,0 +1,1075 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF編集ツール</title>
+<meta name="claude:search" content="ブラウザだけで使えるPDF編集ツール。複数のPDFを結合し、ページの並べ替え・回転・削除、ページ範囲での分割、テキスト・四角・丸・線・矢印・マーカー・白塗りの書き込みができる。左にページのサムネイル一覧、右に編集中のページが大きく表示される、Acrobatのような簡易PDFエディタ。ファイルはブラウザ内で処理される。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@600&family=Inter:wght@400;600&display=swap">
+<style>
+/* VOICE: 事務所の道具。静かで正確、迷わない。
+   IDEA: 机の上の書類トレイ——左にページの束、右に一枚を広げて赤ペンを入れる。
+   PICTURE: 開いたページそのもの。空のときは束ねて分ける書類の図。
+   COLOUR and TYPE: 白地・墨 #121212・赤 #e3120b・スレート #2e6f8e・淡青パネル。Noto Serif JP 見出し + Inter/游ゴシック本文。
+   LAYOUT: 上に道具帯、左にページ列、右に作業面。600px以下は縦積み。 */
+:root{color-scheme:light;--bg:#fff;--ink:#121212;--mut:#56636c;--panel:#e3ecf0;--line:#cfdbe1;--card:#fff;--slate:#2e6f8e;--red:#e3120b}
+@supports (color:light-dark(#000,#fff)){:root{color-scheme:light dark;--bg:light-dark(#fff,#10191e);--ink:light-dark(#121212,#e8eef1);--mut:light-dark(#56636c,#9fb0ba);--panel:light-dark(#e3ecf0,#17242b);--line:light-dark(#cfdbe1,#2b3b44);--card:light-dark(#fff,#1e2d35);--slate:light-dark(#2e6f8e,#7bbbd9)}}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 Inter,"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+.btn,button{min-height:40px;padding:0 14px;border:1px solid var(--line);background:var(--card);border-radius:6px;cursor:pointer;white-space:nowrap}
+button:hover:not(:disabled),.btn:hover{border-color:var(--slate)}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--slate);outline-offset:2px}
+.primary{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
+.primary:hover:not(:disabled){filter:brightness(1.08);border-color:var(--red)}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0);pointer-events:none}label.btn{position:relative}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<script>
+window.__appReady=false;
+function __show(m){var b=document.getElementById('errbar');if(!b){b=document.createElement('div');b.id='errbar';b.style.cssText='position:fixed;left:0;right:0;top:0;z-index:99;background:#e3120b;color:#fff;padding:8px 12px;font:13px/1.45 sans-serif;white-space:pre-wrap';(document.body||document.documentElement).appendChild(b)}b.textContent+=(b.textContent?'\n':'')+m}
+window.addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='SCRIPT'){__show('部品を読み込めませんでした: '+t.src);return}__show('エラー: '+(e.message||'')+' ('+String(e.filename||'').split('/').pop()+':'+(e.lineno||'')+')')},true);
+window.addEventListener('unhandledrejection',function(e){var r=e.reason;__show('エラー: '+((r&&r.message)||r))});
+document.addEventListener('change',function(e){if(e.target&&e.target.type==='file'&&!window.__appReady)__show('ファイルは届きましたが、ツール本体が起動していません（'+(navigator.userAgent.match(/Version\/[\d.]+/)||[navigator.userAgent])[0]+'）')},true);
+</script>
+</head>
+<body>
+
+<style>
+.top{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between;padding:16px max(3vw,16px) 14px;border-bottom:1px solid var(--line)}
+.brand{display:flex;gap:12px;align-items:center}
+.tab{width:14px;height:34px;background:var(--red)}
+h1{font:600 26px/1.1 "Noto Serif JP",serif;margin:0}
+.lede{margin:2px 0 0;color:var(--mut);font-size:13px}
+.save{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.save input{height:40px;width:min(260px,60vw);padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-size:16px}
+#nodl{color:var(--red);font-size:13px;flex-basis:100%;text-align:right;margin:0}
+</style>
+<header class="top">
+  <div class="brand"><span class="tab"></span><div><h1>PDF編集ツール</h1><p class="lede">分割・結合・テキスト・図形・マーカー。ファイルはこのブラウザの中だけで処理し、外部には送信しません。</p></div></div>
+  <div class="save">
+    <label class="btn" style="display:inline-flex;align-items:center">PDFを開く／追加<input type="file" id="fin" accept="application/pdf,.pdf" multiple class="vh"></label>
+    <input id="fname" placeholder="保存するファイル名.pdf" aria-label="保存ファイル名">
+    <button class="primary" id="saveAll" data-need="pages">PDFを保存</button>
+    <p id="nodl" hidden>この表示では保存ができません。ページを開き直してください。</p>
+  </div>
+</header>
+
+<style>
+.bar{display:none;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:8px max(3vw,16px);background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.has .bar{display:flex}
+.grp{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.grp>span{font-size:12px;color:var(--mut);margin-right:2px}
+.tb{min-height:38px;padding:0 10px;display:inline-flex;gap:6px;align-items:center}
+.tb svg{width:16px;height:16px;flex:none}
+.tb[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip{width:28px;height:28px;min-height:28px;padding:0;border-radius:50%;border:2px solid var(--line)}
+.chip[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:2px}
+.bar select{height:38px;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:0 6px;font-size:15px}
+input[type=color]{width:34px;height:34px;padding:0;border:1px solid var(--line);border-radius:6px;background:none}
+</style>
+<div class="bar" id="tools" role="toolbar" aria-label="書き込みツール">
+  <div class="grp">
+    <button class="tb" data-t="select" aria-pressed="true" title="選択・移動 (V)"><svg viewBox="0 0 16 16"><path d="M3 1l10 7-4.5 1L11 14l-2 1-2.5-5L3 13z" fill="currentColor"/></svg>選択</button>
+    <button class="tb" data-t="text" title="テキスト (T)"><svg viewBox="0 0 16 16"><path d="M2 2h12v3h-1.5l-.5-1.5H9V13l2 .5V15H5v-1.5l2-.5V3.5H4l-.5 1.5H2z" fill="currentColor"/></svg>テキスト</button>
+    <button class="tb" data-t="rect" title="四角 (R)"><svg viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>四角</button>
+    <button class="tb" data-t="ell" title="丸 (E)"><svg viewBox="0 0 16 16"><ellipse cx="8" cy="8" rx="6" ry="4.6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>丸</button>
+    <button class="tb" data-t="line" title="線 (L) Shiftで45°"><svg viewBox="0 0 16 16"><path d="M2 14L14 2" stroke="currentColor" stroke-width="1.8"/></svg>線</button>
+    <button class="tb" data-t="arrow" title="矢印 (A)"><svg viewBox="0 0 16 16"><path d="M2 14L13.5 2.5M8 2.5h5.5V8" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>矢印</button>
+    <button class="tb" data-t="hl" title="マーカー (H)"><svg viewBox="0 0 16 16"><rect x="1" y="6" width="14" height="5" fill="#ffe14d"/><path d="M1 13.5h14" stroke="currentColor"/></svg>マーカー</button>
+    <button class="tb" data-t="white" title="白塗り・修正 (W)"><svg viewBox="0 0 16 16"><rect x="2" y="4" width="12" height="8" fill="#fff" stroke="currentColor" stroke-dasharray="2 1.5"/></svg>白塗り</button>
+  </div>
+  <div class="grp" id="pal"><span>色</span></div>
+  <div class="grp"><span>線</span><select id="lw" aria-label="線の太さ"><option value="1">細</option><option value="2" selected>中</option><option value="3.5">太</option><option value="6">極太</option></select>
+    <span>文字</span><select id="fs" aria-label="文字サイズ"><option>8</option><option>9</option><option>10.5</option><option selected>12</option><option>14</option><option>18</option><option>24</option><option>32</option></select></div>
+  <div class="grp"><button id="del" title="選んだ書き込みを削除 (Delete)">削除</button><button id="undo" title="元に戻す (Ctrl+Z)">元に戻す</button></div>
+</div>
+
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr);background:var(--panel)}
+.has .app{grid-template-columns:250px minmax(0,1fr)}
+.side{display:none;position:sticky;top:55px;max-height:calc(100vh - 55px);overflow:auto;background:var(--bg);border-right:1px solid var(--line);padding:12px}
+.has .side{display:block}
+.shead{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.shead b{font-size:14px}.shead small{color:var(--mut);font-size:12px;flex-basis:100%}
+.shead button{min-height:32px;padding:0 8px;font-size:13px}
+#list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;cursor:pointer}
+.card.cur{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}
+.card.over{border-top:4px solid var(--slate)}
+.th{position:relative;display:grid;place-items:center;background:var(--panel);border-radius:4px;min-height:90px}
+.th canvas{max-width:100%;max-height:150px;display:block;background:#fff;box-shadow:0 1px 3px #0003}
+.badge{position:absolute;top:4px;right:4px;background:var(--red);color:#fff;font-size:11px;border-radius:9px;padding:0 6px}
+.row{display:flex;justify-content:space-between;gap:6px;margin-top:6px;font-size:13px;align-items:center}
+.ck{display:flex;gap:6px;align-items:center;font-weight:600}.ck input{width:18px;height:18px}
+.src{color:var(--mut);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acts{display:flex;gap:4px;margin-top:6px}.acts button{flex:1;min-height:30px;padding:0;font-size:14px}
+.merge{display:grid;gap:8px;padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--line)}
+.merge h2{font-size:14px;margin:0}.merge p{margin:0;font-size:12px;color:var(--mut)}
+#flist{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+#flist li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 6px;align-items:center;background:var(--panel);border-radius:6px;padding:6px 6px 6px 8px}
+.fn{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fn b{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--slate);color:#fff;font-size:11px;margin-right:4px}
+.fc{grid-column:1;font-size:11px;color:var(--mut);padding-left:24px}
+.fa{grid-row:1/3;grid-column:2;display:flex;gap:3px}.fa button{min-height:32px;width:30px;padding:0}
+.add{display:flex;align-items:center;justify-content:center;border-style:dashed}
+.sfoot{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:8px}
+.sfoot h2{font-size:13px;margin:0;color:var(--mut);font-weight:600}
+.sfoot input{height:40px;border:1px solid var(--line);border-radius:6px;padding:0 10px;background:var(--bg);font-size:16px;width:100%}
+.sfoot p{margin:0;font-size:12px;color:var(--mut)}
+</style>
+<div class="app">
+  <aside class="side" aria-label="ページ一覧">
+    <div class="merge">
+      <h2>結合するファイル</h2>
+      <p>上から順に1つのPDFにつながります。↑↓で順番を入れ替えます。</p>
+      <ol id="flist"></ol>
+      <label class="btn add">＋ PDFを追加<input type="file" id="fin3" accept="application/pdf,.pdf" multiple class="vh"></label>
+      <button class="primary" id="saveMerge" data-need="pages">この順で結合して保存</button>
+    </div>
+    <div class="shead"><b>ページ</b><span><button id="all">全選択</button> <button id="none">解除</button></span><small id="cnt"></small></div>
+    <ol id="list"></ol>
+    <div class="sfoot">
+      <h2>選択したページ</h2>
+      <button id="saveSel" data-need="sel">選択ページだけ保存</button>
+      <button id="rmSel" data-need="sel">選択ページを削除</button>
+      <h2>分割</h2>
+      <input id="ranges" placeholder="例：1-3, 4-10, 11" aria-label="分割するページ範囲">
+      <button id="split" data-need="pages">範囲ごとに分割して保存</button>
+      <p>空欄なら1ページずつ分割します。ページ番号は今の並び順です。複数のファイルはZIPにまとめて1回で保存します。</p>
+    </div>
+  </aside>
+
+<style>
+#view{position:relative;min-height:70vh;padding:20px 20px 80px;overflow:auto}
+#drop{max-width:880px;margin:3vh auto;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:center;background:var(--bg);border:2px dashed var(--line);border-radius:14px;padding:clamp(20px,4vw,44px)}
+.dz #drop,.dz #view{border-color:var(--red)}
+.has #drop{display:none}
+#drop h2{font:600 clamp(24px,3.4vw,34px)/1.15 "Noto Serif JP",serif;margin:0 0 12px;text-wrap:balance}
+#drop p{margin:0 0 16px;color:var(--mut)}
+#drop ul{margin:0 0 18px;padding-left:1.2em}
+#drop .art svg{width:100%;height:auto;display:block}
+.pagewrap{display:none;justify-content:center}
+.has .pagewrap{display:flex}
+#sheet{position:relative;background:#fff;box-shadow:0 2px 14px #0003;flex:none}
+#cv canvas{display:block}
+#ann{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:default}
+#ann[data-tool=text]{cursor:text}
+#ann:not([data-tool=select]):not([data-tool=text]){cursor:crosshair}
+#ann [data-id]{cursor:inherit}
+#ann[data-tool=select] [data-id]{cursor:move}
+.ted{position:absolute;margin:0;padding:0;border:1px dashed var(--slate);background:#fff9;outline:none;resize:none;overflow:hidden;white-space:pre;font-family:'Hiragino Sans','Hiragino Kaku Gothic ProN','Yu Gothic','Meiryo','Noto Sans JP',sans-serif;min-width:60px}
+.pnav{display:none;position:fixed;bottom:16px;right:20px;gap:6px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 4px 16px #0002;z-index:6}
+.has .pnav{display:flex}
+.pnav span{min-width:64px;text-align:center;font-variant-numeric:tabular-nums;font-size:14px}
+.pnav button{min-height:36px;padding:0 10px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,30px);opacity:0;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;pointer-events:none;transition:.25s;z-index:9;max-width:90vw}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+@media(max-width:760px){
+ .has .app{grid-template-columns:minmax(0,1fr)}
+ .side{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line)}
+ #list{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+ .card{flex:0 0 150px;scroll-snap-align:start}
+ #drop{grid-template-columns:minmax(0,1fr)}
+ #drop .art{order:-1;max-width:340px}
+ .bar{position:static}
+ #view{padding:12px 8px 90px}
+}
+</style>
+  <main id="view">
+    <section id="drop">
+      <div>
+        <h2>PDFをここにドロップ</h2>
+        <p>複数まとめて入れると、その順番で1つにつながります。</p>
+        <ul>
+          <li>結合・並べ替え・回転・削除</li>
+          <li>ページ範囲で分割、選んだページだけ保存</li>
+          <li>テキスト・四角・丸・線・矢印・マーカー・白塗り</li>
+        </ul>
+        <label class="btn primary" style="display:inline-flex;align-items:center;min-height:44px">PDFを選ぶ<input type="file" id="fin2" accept="application/pdf,.pdf" multiple class="vh"></label>
+        <p class="hint" style="margin-top:14px;font-size:13px">Chromeで開いているPDFは、いったん保存（ダウンロード）してからここへドラッグしてください。</p>
+      </div>
+      <div class="art" aria-hidden="true">
+        <svg viewBox="0 0 320 260">
+          <defs><g id="pg"><rect width="96" height="128" rx="3" fill="#fff" stroke="#b9c9d1"/><path d="M14 22h60M14 34h68M14 46h52M14 58h64M14 70h40" stroke="#c9d6dc" stroke-width="4" stroke-linecap="round"/></g></defs>
+          <ellipse cx="160" cy="238" rx="140" ry="12" fill="#2e6f8e" opacity=".12"/>
+          <use href="#pg" transform="translate(18 40) rotate(-8)"/>
+          <use href="#pg" transform="translate(30 52) rotate(-3)"/>
+          <path d="M136 112h40" stroke="#2e6f8e" stroke-width="5" stroke-linecap="round"/><path d="M166 100l14 12-14 12" fill="none" stroke="#2e6f8e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <use href="#pg" transform="translate(196 40)"/>
+          <rect x="206" y="80" width="64" height="12" fill="#ffe14d" opacity=".8"/>
+          <ellipse cx="250" cy="130" rx="30" ry="14" fill="none" stroke="#e3120b" stroke-width="3"/>
+          <text x="212" y="196" font-size="15" fill="#e3120b" font-family="sans-serif" font-weight="700">済</text>
+          <rect x="196" y="40" width="96" height="10" fill="#e3120b"/>
+        </svg>
+      </div>
+    </section>
+    <div class="pagewrap"><div id="sheet"><div id="cv"></div><svg id="ann" data-tool="select" xmlns="http://www.w3.org/2000/svg"></svg></div></div>
+    <nav class="pnav" aria-label="ページ移動">
+      <button id="prev" aria-label="前のページ">←</button><span id="pgno"></span><button id="next" aria-label="次のページ">→</button>
+      <button id="zout" aria-label="縮小">−</button><button id="zfit">幅</button><button id="zin" aria-label="拡大">＋</button>
+    </nav>
+  </main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script async src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/legacy/build/pdf.min.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/legacy/build/pdf.worker.min.js"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+(function() {
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const FONT = "'Hiragino Sans','Hiragino Kaku Gothic ProN','Yu Gothic','Meiryo','Noto Sans JP',sans-serif";
+  let pdfjsLib = null;
+  let L = {};
+  function libs() {
+    if (!pdfjsLib && window["pdfjs-dist/build/pdf"]) {
+      pdfjsLib = window["pdfjs-dist/build/pdf"];
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/legacy/build/pdf.worker.min.js";
+    }
+    if (window.PDFLib) L = window.PDFLib;
+    return !!(pdfjsLib && window.pdfjsWorker && window.PDFLib);
+  }
+  let docs = [], pages = [], cur = -1, tool = "select", sel = null, undo = [], uid = 1, zoom = 1, S = 1, rtok = 0, dragIdx = null, draft = null, drag = null, editing = null, dl = null, dlState = "wait";
+  const st = { color: "#e3120b", hl: "#ffe14d", lw: 2, size: 12 };
+  const COLORS = ["#121212", "#e3120b", "#1f5fbf", "#1e8a4c", "#ffe14d", "#ff9fcf", "#8fd8ff"];
+  const list = $("#list"), view = $("#view"), sheet = $("#sheet"), svg = $("#ann"), cvWrap = $("#cv");
+  const tot = (pg) => ((pg.base + pg.rot) % 360 + 360) % 360;
+  const dims = (pg) => tot(pg) % 180 ? [pg.h, pg.w] : [pg.w, pg.h];
+  const toast = (m) => {
+    const t = $("#toast");
+    t.textContent = m;
+    t.classList.add("on");
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => t.classList.remove("on"), 3400);
+  };
+  const short = (n) => {
+    n = n.replace(/\.pdf$/i, "");
+    return n.length > 14 ? n.slice(0, 13) + "…" : n;
+  };
+  const baseName = () => ($("#fname").value.trim() || "PDF").replace(/\.pdf$/i, "");
+  const snap = () => {
+    undo.push(JSON.stringify({ pages, cur }));
+    if (undo.length > 80) undo.shift();
+  };
+  const findA = (id) => {
+    var _a;
+    return (_a = pages[cur]) == null ? void 0 : _a.ann.find((a) => a.id === id);
+  };
+  const inClaude = !!(window.claude && window.claude.use);
+  if (inClaude) {
+    claude.use("downloads").then((x) => {
+      dl = x;
+      dlState = x ? "ok" : "none";
+      $("#nodl").hidden = !!x;
+    }).catch(() => {
+      dlState = "none";
+      $("#nodl").hidden = false;
+    });
+  } else dlState = "plain";
+  function plainSave(data, name) {
+    const u = URL.createObjectURL(data), a = document.createElement("a");
+    a.href = u;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 6e4);
+  }
+  async function addFiles(fl) {
+    const files = [...fl].filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+    if (!files.length) {
+      toast("PDFファイルを選んでください");
+      return;
+    }
+    if (!libs()) {
+      toast("部品を読み込み中です。数秒後にもう一度お試しください");
+      return;
+    }
+    toast("読み込み中…");
+    snap();
+    let added = 0;
+    const hadPages = pages.length > 0;
+    for (const f of files) {
+      try {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const pj = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, isOffscreenCanvasSupported: false, useWorkerFetch: false, disableFontFace: false }).promise;
+        const d = docs.push({ name: f.name, bytes, pj, lib: null }) - 1;
+        for (let i = 0; i < pj.numPages; i++) {
+          const pg = await pj.getPage(i + 1);
+          const v = pg.view;
+          pages.push({ id: uid++, d, p: i, base: pg.rotate || 0, rot: 0, x0: v[0], y0: v[1], w: v[2] - v[0], h: v[3] - v[1], ann: [], chk: false });
+        }
+        added++;
+      } catch (e) {
+        console.error(e);
+        toast(f.name + " を開けませんでした：" + ((e == null ? void 0 : e.name) === "PasswordException" ? "パスワード付きのPDFです" : (e == null ? void 0 : e.message) || e));
+      }
+    }
+    if (!added) {
+      undo.pop();
+      return;
+    }
+    if (cur < 0) cur = 0;
+    if (!$("#fname").value) $("#fname").value = files[0].name.replace(/\.pdf$/i, "") + "_編集.pdf";
+    renderAll();
+    toast(hadPages ? "".concat(added, "件のPDFを後ろにつなげました（全").concat(pages.length, "ページ）") : "".concat(added, "件のPDFを開きました（全").concat(pages.length, "ページ）"));
+  }
+  $("#fin").onchange = (e) => {
+    addFiles(e.target.files);
+    e.target.value = "";
+  };
+  $("#fin3").onchange = (e) => {
+    addFiles(e.target.files);
+    e.target.value = "";
+  };
+  function docOrder() {
+    const o = [];
+    pages.forEach((p) => {
+      if (!o.includes(p.d)) o.push(p.d);
+    });
+    return o;
+  }
+  function renderFiles() {
+    const o = docOrder();
+    $("#flist").innerHTML = o.map((d, i) => '<li data-d="'.concat(d, '"><span class="fn" title="').concat(esc(docs[d].name), '"><b>').concat(i + 1, "</b>").concat(esc(docs[d].name), '</span><span class="fc">').concat(pages.filter((p) => p.d === d).length, 'ページ</span><span class="fa"><button data-f="up"').concat(i ? "" : " disabled", ' aria-label="上へ">↑</button><button data-f="down"').concat(i < o.length - 1 ? "" : " disabled", ' aria-label="下へ">↓</button><button data-f="rm" aria-label="このファイルを外す" title="このファイルを外す">×</button></span></li>')).join("");
+    $("#saveAll").textContent = o.length > 1 ? "結合して保存" : "PDFを保存";
+  }
+  $("#flist").addEventListener("click", (e) => {
+    var _a;
+    const b = e.target.closest("[data-f]");
+    if (!b) return;
+    const d = +b.closest("li").dataset.d, o = docOrder(), i = o.indexOf(d);
+    commitText();
+    snap();
+    const id = (_a = pages[cur]) == null ? void 0 : _a.id;
+    if (b.dataset.f === "rm") pages = pages.filter((p) => p.d !== d);
+    else {
+      const j = b.dataset.f === "up" ? i - 1 : i + 1;
+      [o[i], o[j]] = [o[j], o[i]];
+      pages = o.flatMap((x) => pages.filter((p) => p.d === x));
+    }
+    cur = pages.findIndex((p) => p.id === id);
+    if (cur < 0) cur = pages.length ? 0 : -1;
+    sel = null;
+    renderAll();
+  });
+  $("#fin2").onchange = (e) => {
+    addFiles(e.target.files);
+    e.target.value = "";
+  };
+  async function renderTo(pg, scale) {
+    const page = await docs[pg.d].pj.getPage(pg.p + 1);
+    const vp = page.getViewport({ scale, rotation: tot(pg) });
+    const c = document.createElement("canvas");
+    c.width = Math.ceil(vp.width);
+    c.height = Math.ceil(vp.height);
+    await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+    return c;
+  }
+  const tcache = /* @__PURE__ */ new Map();
+  let tq = Promise.resolve();
+  function queueThumb(pg, c) {
+    tq = tq.then(async () => {
+      if (!c.isConnected) return;
+      const k = pg.d + "-" + pg.p + "-" + tot(pg);
+      let t = tcache.get(k);
+      if (!t) {
+        t = await renderTo(pg, 300 / Math.max(...dims(pg)));
+        tcache.set(k, t);
+      }
+      c.width = t.width;
+      c.height = t.height;
+      c.getContext("2d").drawImage(t, 0, 0);
+    }).catch(() => {
+    });
+  }
+  function renderAll() {
+    renderList();
+    renderPage();
+    ui();
+  }
+  function ui() {
+    const has = pages.length > 0, n = pages.filter((p) => p.chk).length;
+    document.body.classList.toggle("has", has);
+    $("#cnt").textContent = has ? "全".concat(pages.length, "ページ・選択").concat(n) : "";
+    $("#pgno").textContent = has ? "".concat(cur + 1, " / ").concat(pages.length) : "";
+    document.querySelectorAll("[data-need=sel]").forEach((b) => b.disabled = !n);
+    document.querySelectorAll("[data-need=pages]").forEach((b) => b.disabled = !has);
+    $("#del").disabled = sel == null;
+    $("#undo").disabled = !undo.length;
+  }
+  function renderList() {
+    var _a;
+    list.innerHTML = pages.map((pg, i) => '<li class="card'.concat(i === cur ? " cur" : "", '" draggable="true" data-i="').concat(i, '">\n    <div class="th"><canvas></canvas>').concat(pg.ann.length ? '<span class="badge">'.concat(pg.ann.length, "</span>") : "", '</div>\n    <div class="row"><label class="ck"><input type="checkbox" data-a="chk"').concat(pg.chk ? " checked" : "", ' aria-label="').concat(i + 1, 'ページを選択">').concat(i + 1, '</label><span class="src" title="').concat(esc(docs[pg.d].name), '">').concat(esc(short(docs[pg.d].name)), " p.").concat(pg.p + 1, '</span></div>\n    <div class="acts"><button data-a="up" title="前へ移動">↑</button><button data-a="down" title="後ろへ移動">↓</button><button data-a="rot" title="右に90°回転">↻</button><button data-a="rm" title="このページを削除">×</button></div></li>')).join("");
+    [...list.querySelectorAll("canvas")].forEach((c, i) => queueThumb(pages[i], c));
+    renderFiles();
+    (_a = list.children[cur]) == null ? void 0 : _a.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  list.addEventListener("click", (e) => {
+    var _a;
+    const li = e.target.closest(".card");
+    if (!li) return;
+    const i = +li.dataset.i;
+    const a = (_a = e.target.closest("[data-a]")) == null ? void 0 : _a.dataset.a;
+    if (a === "chk") {
+      pages[i].chk = e.target.checked;
+      ui();
+      return;
+    }
+    if (a === "up" || a === "down") {
+      const j = a === "up" ? i - 1 : i + 1;
+      if (j < 0 || j >= pages.length) return;
+      snap();
+      [pages[i], pages[j]] = [pages[j], pages[i]];
+      if (cur === i) cur = j;
+      else if (cur === j) cur = i;
+      renderAll();
+      return;
+    }
+    if (a === "rot") {
+      if (pages[i].ann.length) {
+        toast("書き込みのあるページは回転できません。先に回転してから書き込んでください");
+        return;
+      }
+      snap();
+      pages[i].rot = (pages[i].rot + 90) % 360;
+      renderAll();
+      return;
+    }
+    if (a === "rm") {
+      snap();
+      pages.splice(i, 1);
+      if (cur >= pages.length) cur = pages.length - 1;
+      else if (i < cur) cur--;
+      sel = null;
+      renderAll();
+      return;
+    }
+    if (e.target.closest("label")) return;
+    commitText();
+    cur = i;
+    sel = null;
+    renderAll();
+  });
+  list.addEventListener("dragstart", (e) => {
+    const li = e.target.closest(".card");
+    if (!li) return;
+    dragIdx = +li.dataset.i;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", "page");
+  });
+  list.addEventListener("dragover", (e) => {
+    var _a;
+    if (dragIdx == null) return;
+    e.preventDefault();
+    list.querySelectorAll(".over").forEach((x) => x.classList.remove("over"));
+    (_a = e.target.closest(".card")) == null ? void 0 : _a.classList.add("over");
+  });
+  list.addEventListener("drop", (e) => {
+    var _a;
+    if (dragIdx == null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const li = e.target.closest(".card");
+    const to = li ? +li.dataset.i : pages.length - 1;
+    if (to !== dragIdx) {
+      snap();
+      const id = (_a = pages[cur]) == null ? void 0 : _a.id;
+      const [m] = pages.splice(dragIdx, 1);
+      pages.splice(to, 0, m);
+      cur = pages.findIndex((p) => p.id === id);
+    }
+    dragIdx = null;
+    renderAll();
+  });
+  list.addEventListener("dragend", () => {
+    dragIdx = null;
+    list.querySelectorAll(".over").forEach((x) => x.classList.remove("over"));
+  });
+  document.addEventListener("dragover", (e) => {
+    var _a, _b;
+    if (dragIdx == null && ((_b = (_a = e.dataTransfer) == null ? void 0 : _a.types) == null ? void 0 : _b.includes("Files"))) {
+      e.preventDefault();
+      document.body.classList.add("dz");
+    }
+  });
+  document.addEventListener("dragleave", (e) => {
+    if (!e.relatedTarget) document.body.classList.remove("dz");
+  });
+  document.addEventListener("drop", (e) => {
+    var _a, _b;
+    if (dragIdx != null) return;
+    e.preventDefault();
+    document.body.classList.remove("dz");
+    if ((_b = (_a = e.dataTransfer) == null ? void 0 : _a.files) == null ? void 0 : _b.length) addFiles(e.dataTransfer.files);
+  });
+  async function renderPage() {
+    if (cur < 0 || !pages[cur]) {
+      cvWrap.innerHTML = "";
+      svg.innerHTML = "";
+      return;
+    }
+    const pg = pages[cur], [dw, dh] = dims(pg);
+    S = Math.min(Math.max(240, view.clientWidth - 40) / dw, 2) * zoom;
+    const W = dw * S, H = dh * S;
+    sheet.style.width = W + "px";
+    sheet.style.height = H + "px";
+    svg.setAttribute("viewBox", "0 0 ".concat(dw, " ").concat(dh));
+    drawAnn();
+    const tok = ++rtok, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    try {
+      const c = await renderTo(pg, S * dpr);
+      if (tok !== rtok) return;
+      c.style.width = W + "px";
+      c.style.height = H + "px";
+      cvWrap.replaceChildren(c);
+    } catch (e) {
+      if (tok === rtok) toast("このページを表示できませんでした");
+    }
+  }
+  const head = (a) => {
+    const len = Math.max(7, a.lw * 3.5), g = Math.atan2(a.y2 - a.y1, a.x2 - a.x1);
+    return [g - 0.45, g + 0.45].map((t) => [a.x2 - len * Math.cos(t), a.y2 - len * Math.sin(t)]);
+  };
+  const bbox = (a) => a.x1 != null ? { x: Math.min(a.x1, a.x2), y: Math.min(a.y1, a.y2), w: Math.abs(a.x2 - a.x1), h: Math.abs(a.y2 - a.y1) } : { x: a.x, y: a.y, w: a.w, h: a.h };
+  function shapeSvg(a) {
+    const c = esc(a.color || "#000"), id = 'data-id="'.concat(a.id, '"'), r = 'x="'.concat(a.x, '" y="').concat(a.y, '" width="').concat(a.w, '" height="').concat(a.h, '"');
+    if (a.t === "rect") return "<rect ".concat(id, " ").concat(r, ' fill="none" stroke="').concat(c, '" stroke-width="').concat(a.lw, '"/>');
+    if (a.t === "white") return "<rect ".concat(id, " ").concat(r, ' fill="#fff"/>');
+    if (a.t === "hl") return "<rect ".concat(id, " ").concat(r, ' fill="').concat(c, '" fill-opacity=".4" style="mix-blend-mode:multiply"/>');
+    if (a.t === "ell") return "<ellipse ".concat(id, ' cx="').concat(a.x + a.w / 2, '" cy="').concat(a.y + a.h / 2, '" rx="').concat(a.w / 2, '" ry="').concat(a.h / 2, '" fill="none" stroke="').concat(c, '" stroke-width="').concat(a.lw, '"/>');
+    if (a.t === "line" || a.t === "arrow") {
+      const ln = 'x1="'.concat(a.x1, '" y1="').concat(a.y1, '" x2="').concat(a.x2, '" y2="').concat(a.y2, '"');
+      let s = "<line ".concat(ln, ' stroke="').concat(c, '" stroke-width="').concat(a.lw, '" stroke-linecap="round"/>');
+      if (a.t === "arrow") {
+        const [h1, h2] = head(a);
+        s += '<polyline points="'.concat(h1, " ").concat(a.x2, ",").concat(a.y2, " ").concat(h2, '" fill="none" stroke="').concat(c, '" stroke-width="').concat(a.lw, '" stroke-linecap="round" stroke-linejoin="round"/>');
+      }
+      return "<g ".concat(id, ">").concat(s, "<line ").concat(ln, ' stroke="transparent" stroke-width="').concat(Math.max(8, a.lw + 6), '"/></g>');
+    }
+    if (a.t === "text") return "<g ".concat(id, "><rect ").concat(r, ' fill="transparent"/><text font-size="').concat(a.size, '" fill="').concat(c, '" style="font-family:').concat(FONT, '">').concat(a.text.split("\n").map((l, i) => '<tspan x="'.concat(a.x, '" y="').concat(a.y + a.size * 0.88 + i * a.size * 1.3, '">').concat(esc(l) || " ", "</tspan>")).join(""), "</text></g>");
+    return "";
+  }
+  function drawAnn() {
+    const pg = pages[cur];
+    if (!pg) {
+      svg.innerHTML = "";
+      return;
+    }
+    let h = pg.ann.filter((a) => a !== (editing == null ? void 0 : editing.a)).map(shapeSvg).join("");
+    const s = findA(sel);
+    if (s) {
+      const b = bbox(s);
+      h += '<rect x="'.concat(b.x - 3, '" y="').concat(b.y - 3, '" width="').concat(b.w + 6, '" height="').concat(b.h + 6, '" fill="none" stroke="#2e6f8e" stroke-width="1.5" stroke-dasharray="5 3" vector-effect="non-scaling-stroke" pointer-events="none"/>');
+    }
+    svg.innerHTML = h;
+  }
+  const pt = (e) => {
+    const r = svg.getBoundingClientRect(), [dw, dh] = dims(pages[cur]);
+    return { x: Math.max(0, Math.min(dw, (e.clientX - r.left) / S)), y: Math.max(0, Math.min(dh, (e.clientY - r.top) / S)) };
+  };
+  svg.addEventListener("pointerdown", (e) => {
+    if (cur < 0 || e.button > 0) return;
+    if (editing) {
+      commitText();
+      e.preventDefault();
+      return;
+    }
+    const p = pt(e), pg = pages[cur], el = e.target.closest("[data-id]");
+    if (tool === "select") {
+      sel = el ? +el.dataset.id : null;
+      drawAnn();
+      ui();
+      if (sel != null) {
+        drag = { p, o: JSON.stringify(findA(sel)), moved: false };
+        svg.setPointerCapture(e.pointerId);
+      }
+      return;
+    }
+    e.preventDefault();
+    if (tool === "text") {
+      const a2 = el && findA(+el.dataset.id);
+      openText((a2 == null ? void 0 : a2.t) === "text" ? { x: a2.x, y: a2.y } : p, (a2 == null ? void 0 : a2.t) === "text" ? a2 : null);
+      return;
+    }
+    snap();
+    const a = { id: uid++, t: tool };
+    if (tool === "line" || tool === "arrow") Object.assign(a, { x1: p.x, y1: p.y, x2: p.x, y2: p.y, color: st.color, lw: st.lw });
+    else Object.assign(a, { x: p.x, y: p.y, w: 0, h: 0, color: tool === "hl" ? st.hl : st.color, lw: st.lw });
+    pg.ann.push(a);
+    draft = { a, p };
+    sel = null;
+    svg.setPointerCapture(e.pointerId);
+    drawAnn();
+  });
+  svg.addEventListener("pointermove", (e) => {
+    if (draft) {
+      const p = pt(e), a = draft.a, s = draft.p;
+      if (a.x1 != null) {
+        a.x2 = p.x;
+        a.y2 = p.y;
+        if (e.shiftKey) {
+          const dx = p.x - a.x1, dy = p.y - a.y1, g = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4, r = Math.hypot(dx, dy);
+          a.x2 = a.x1 + r * Math.cos(g);
+          a.y2 = a.y1 + r * Math.sin(g);
+        }
+      } else {
+        a.x = Math.min(s.x, p.x);
+        a.y = Math.min(s.y, p.y);
+        a.w = Math.abs(p.x - s.x);
+        a.h = Math.abs(p.y - s.y);
+      }
+      drawAnn();
+      return;
+    }
+    if (drag) {
+      const p = pt(e), dx = p.x - drag.p.x, dy = p.y - drag.p.y;
+      if (!drag.moved) {
+        if (Math.hypot(dx, dy) < 1) return;
+        snap();
+        drag.moved = true;
+      }
+      const a = findA(sel), o = JSON.parse(drag.o);
+      if (!a) return;
+      if (a.x1 != null) {
+        a.x1 = o.x1 + dx;
+        a.y1 = o.y1 + dy;
+        a.x2 = o.x2 + dx;
+        a.y2 = o.y2 + dy;
+      } else {
+        a.x = o.x + dx;
+        a.y = o.y + dy;
+      }
+      drawAnn();
+    }
+  });
+  const endPtr = () => {
+    if (draft) {
+      const a = draft.a, b = bbox(a);
+      if (Math.max(b.w, b.h) < 3) {
+        pages[cur].ann.pop();
+        undo.pop();
+      } else sel = a.id;
+      draft = null;
+      drawAnn();
+      renderList();
+    } else if (drag == null ? void 0 : drag.moved) renderList();
+    drag = null;
+    ui();
+  };
+  svg.addEventListener("pointerup", endPtr);
+  svg.addEventListener("pointercancel", endPtr);
+  svg.addEventListener("dblclick", (e) => {
+    const el = e.target.closest("[data-id]");
+    const a = el && findA(+el.dataset.id);
+    if ((a == null ? void 0 : a.t) === "text") openText({ x: a.x, y: a.y }, a);
+  });
+  const mctx = document.createElement("canvas").getContext("2d");
+  function measure(text, size) {
+    mctx.font = "".concat(size, "px ").concat(FONT);
+    const ls = text.split("\n");
+    return { w: Math.max(...ls.map((l) => mctx.measureText(l).width)) + 2, h: ls.length * size * 1.3 };
+  }
+  function openText(p, a) {
+    commitText();
+    const size = a ? a.size : st.size, color = a ? a.color : st.color, ta = document.createElement("textarea");
+    ta.className = "ted";
+    ta.rows = 1;
+    ta.value = a ? a.text : "";
+    ta.setAttribute("aria-label", "挿入するテキスト");
+    Object.assign(ta.style, { left: p.x * S + "px", top: p.y * S + "px", fontSize: size * S + "px", lineHeight: "1.3", color });
+    const fit = () => {
+      mctx.font = "".concat(size * S, "px ").concat(FONT);
+      const w = Math.max(...ta.value.split("\n").map((l) => mctx.measureText(l).width));
+      ta.style.width = Math.max(60, w + size * S) + "px";
+      ta.style.height = "auto";
+      ta.style.height = ta.scrollHeight + "px";
+    };
+    ta.addEventListener("input", fit);
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        commitText();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        commitText(true);
+      }
+    });
+    ta.addEventListener("blur", () => commitText());
+    sheet.appendChild(ta);
+    editing = { ta, p, a, size, color };
+    sel = null;
+    drawAnn();
+    fit();
+    setTimeout(() => ta.focus(), 0);
+  }
+  function commitText(cancel) {
+    if (!editing) return;
+    const { ta, p, a, size, color } = editing;
+    editing = null;
+    ta.remove();
+    const text = ta.value.replace(/\s+$/, ""), pg = pages[cur];
+    if (cancel || !pg) {
+      drawAnn();
+      return;
+    }
+    if (!text) {
+      if (a) {
+        snap();
+        pg.ann = pg.ann.filter((x) => x !== a);
+        renderList();
+      }
+      drawAnn();
+      ui();
+      return;
+    }
+    const m = measure(text, size);
+    snap();
+    if (a) Object.assign(a, { text, w: m.w, h: m.h });
+    else {
+      const n = { id: uid++, t: "text", x: p.x, y: p.y, size, color, text, w: m.w, h: m.h };
+      pg.ann.push(n);
+      sel = n.id;
+    }
+    drawAnn();
+    renderList();
+    ui();
+  }
+  function delSel() {
+    if (sel == null || cur < 0) return;
+    snap();
+    pages[cur].ann = pages[cur].ann.filter((a) => a.id !== sel);
+    sel = null;
+    drawAnn();
+    renderList();
+    ui();
+  }
+  function doUndo() {
+    commitText(true);
+    const s = undo.pop();
+    if (!s) {
+      toast("元に戻す操作はありません");
+      return;
+    }
+    const o = JSON.parse(s);
+    pages = o.pages;
+    cur = pages.length ? Math.max(0, Math.min(o.cur, pages.length - 1)) : -1;
+    sel = null;
+    renderAll();
+  }
+  function go(d) {
+    if (!pages.length) return;
+    commitText();
+    const n = Math.max(0, Math.min(pages.length - 1, cur + d));
+    if (n === cur) return;
+    cur = n;
+    sel = null;
+    renderAll();
+  }
+  function setTool(t) {
+    commitText();
+    tool = t;
+    svg.dataset.tool = t;
+    document.querySelectorAll("#tools [data-t]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.t === t));
+    if (t !== "select") {
+      sel = null;
+      drawAnn();
+    }
+    paintPal();
+    ui();
+  }
+  document.querySelectorAll("#tools [data-t]").forEach((b) => b.onclick = () => setTool(b.dataset.t));
+  const pal = $("#pal");
+  pal.insertAdjacentHTML("beforeend", COLORS.map((c) => '<button class="chip" data-c="'.concat(c, '" style="background:').concat(c, '" aria-label="色 ').concat(c, '"></button>')).join("") + '<input type="color" id="cc" value="#e3120b" aria-label="ほかの色">');
+  function paintPal() {
+    const c = tool === "hl" ? st.hl : st.color;
+    pal.querySelectorAll(".chip").forEach((b) => b.setAttribute("aria-pressed", b.dataset.c === c));
+    $("#cc").value = c;
+  }
+  function applyStyle(k, v) {
+    const a = findA(sel);
+    if (a && (k !== "size" || a.t === "text") && (k !== "lw" || a.lw != null) && !(k === "color" && a.t === "white")) {
+      snap();
+      a[k === "color" ? "color" : k] = v;
+      if (a.t === "text") {
+        const m = measure(a.text, a.size);
+        a.w = m.w;
+        a.h = m.h;
+      }
+      drawAnn();
+    }
+  }
+  function pickColor(c) {
+    var _a;
+    if (tool === "hl" || ((_a = findA(sel)) == null ? void 0 : _a.t) === "hl") st.hl = c;
+    else st.color = c;
+    applyStyle("color", c);
+    paintPal();
+  }
+  pal.addEventListener("click", (e) => {
+    const b = e.target.closest(".chip");
+    if (b) pickColor(b.dataset.c);
+  });
+  $("#cc").addEventListener("change", (e) => pickColor(e.target.value));
+  $("#lw").onchange = (e) => {
+    st.lw = +e.target.value;
+    applyStyle("lw", st.lw);
+  };
+  $("#fs").onchange = (e) => {
+    st.size = +e.target.value;
+    applyStyle("size", st.size);
+  };
+  $("#del").onclick = delSel;
+  $("#undo").onclick = doUndo;
+  $("#prev").onclick = () => go(-1);
+  $("#next").onclick = () => go(1);
+  $("#zin").onclick = () => {
+    zoom = Math.min(4, zoom * 1.25);
+    renderPage();
+  };
+  $("#zout").onclick = () => {
+    zoom = Math.max(0.3, zoom / 1.25);
+    renderPage();
+  };
+  $("#zfit").onclick = () => {
+    zoom = 1;
+    renderPage();
+  };
+  $("#all").onclick = () => {
+    pages.forEach((p) => p.chk = true);
+    renderList();
+    ui();
+  };
+  $("#none").onclick = () => {
+    pages.forEach((p) => p.chk = false);
+    renderList();
+    ui();
+  };
+  $("#rmSel").onclick = () => {
+    var _a;
+    const n = pages.filter((p) => p.chk).length;
+    if (!n) return;
+    snap();
+    const id = (_a = pages[cur]) == null ? void 0 : _a.id;
+    pages = pages.filter((p) => !p.chk);
+    cur = pages.findIndex((p) => p.id === id);
+    if (cur < 0) cur = pages.length ? 0 : -1;
+    sel = null;
+    renderAll();
+    toast("".concat(n, "ページを削除しました（元に戻すで復元できます）"));
+  };
+  const KEYS = { v: "select", t: "text", r: "rect", e: "ell", l: "line", a: "arrow", h: "hl", w: "white" };
+  document.addEventListener("keydown", (e) => {
+    if (e.target.closest("input,textarea,select")) return;
+    const k = e.key;
+    if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === "z") {
+      e.preventDefault();
+      doUndo();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || !pages.length) return;
+    if ((k === "Delete" || k === "Backspace") && sel != null) {
+      e.preventDefault();
+      delSel();
+      return;
+    }
+    if (k === "Escape") {
+      sel = null;
+      drawAnn();
+      ui();
+      return;
+    }
+    if (k === "PageDown") {
+      e.preventDefault();
+      go(1);
+      return;
+    }
+    if (k === "PageUp") {
+      e.preventDefault();
+      go(-1);
+      return;
+    }
+    if (sel != null && k.startsWith("Arrow")) {
+      e.preventDefault();
+      const a = findA(sel), d = e.shiftKey ? 10 : 1, dx = k === "ArrowLeft" ? -d : k === "ArrowRight" ? d : 0, dy = k === "ArrowUp" ? -d : k === "ArrowDown" ? d : 0;
+      snap();
+      if (a.x1 != null) {
+        a.x1 += dx;
+        a.x2 += dx;
+        a.y1 += dy;
+        a.y2 += dy;
+      } else {
+        a.x += dx;
+        a.y += dy;
+      }
+      drawAnn();
+      return;
+    }
+    const t = KEYS[k.toLowerCase()];
+    if (t) setTool(t);
+  });
+  const hex = (h) => {
+    const n = parseInt(h.slice(1), 16);
+    return L.rgb((n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255);
+  };
+  function mapper(pg) {
+    const R = tot(pg), [dw, dh] = dims(pg), W = pg.w, H = pg.h;
+    return (X, Y) => {
+      const u = X / dw, v = Y / dh;
+      let x, y;
+      if (R === 0) {
+        x = u * W;
+        y = (1 - v) * H;
+      } else if (R === 90) {
+        x = v * W;
+        y = u * H;
+      } else if (R === 180) {
+        x = (1 - u) * W;
+        y = v * H;
+      } else {
+        x = (1 - v) * W;
+        y = (1 - u) * H;
+      }
+      return { x: x + pg.x0, y: y + pg.y0 };
+    };
+  }
+  async function drawOut(out, page, pg, a) {
+    const M = mapper(pg), R = tot(pg);
+    const box = () => {
+      const p1 = M(a.x, a.y), p2 = M(a.x + a.w, a.y + a.h);
+      return { x: Math.min(p1.x, p2.x), y: Math.min(p1.y, p2.y), width: Math.abs(p2.x - p1.x), height: Math.abs(p2.y - p1.y) };
+    };
+    if (a.t === "rect") page.drawRectangle({ ...box(), borderColor: hex(a.color), borderWidth: a.lw });
+    else if (a.t === "white") page.drawRectangle({ ...box(), color: L.rgb(1, 1, 1) });
+    else if (a.t === "hl") page.drawRectangle({ ...box(), color: hex(a.color), opacity: 0.4, ...L.BlendMode ? { blendMode: L.BlendMode.Multiply } : {} });
+    else if (a.t === "ell") {
+      const c = M(a.x + a.w / 2, a.y + a.h / 2), sw = R % 180;
+      page.drawEllipse({ x: c.x, y: c.y, xScale: (sw ? a.h : a.w) / 2, yScale: (sw ? a.w : a.h) / 2, borderColor: hex(a.color), borderWidth: a.lw });
+    } else if (a.t === "line" || a.t === "arrow") {
+      const seg = (x1, y1, x2, y2) => page.drawLine({ start: M(x1, y1), end: M(x2, y2), thickness: a.lw, color: hex(a.color), ...L.LineCapStyle ? { lineCap: L.LineCapStyle.Round } : {} });
+      seg(a.x1, a.y1, a.x2, a.y2);
+      if (a.t === "arrow") head(a).forEach(([hx, hy]) => seg(a.x2, a.y2, hx, hy));
+    } else if (a.t === "text") {
+      const k = 4, c = document.createElement("canvas");
+      c.width = Math.ceil(a.w * k);
+      c.height = Math.ceil(a.h * k);
+      const g = c.getContext("2d");
+      g.scale(k, k);
+      g.font = "".concat(a.size, "px ").concat(FONT);
+      g.fillStyle = a.color;
+      a.text.split("\n").forEach((l, i) => g.fillText(l, 0, a.size * 0.88 + i * a.size * 1.3));
+      const img = await out.embedPng(c.toDataURL("image/png"));
+      const p = M(a.x, a.y + a.h);
+      page.drawImage(img, { x: p.x, y: p.y, width: a.w, height: a.h, rotate: L.degrees(R) });
+    }
+  }
+  async function build(items) {
+    const out = await L.PDFDocument.create();
+    for (const pg of items) {
+      const D = docs[pg.d];
+      if (!D.lib) D.lib = await L.PDFDocument.load(D.bytes, { ignoreEncryption: true });
+      const [cp] = await out.copyPages(D.lib, [pg.p]);
+      out.addPage(cp);
+      cp.setRotation(L.degrees(tot(pg)));
+      for (const a of pg.ann) await drawOut(out, cp, pg, a);
+    }
+    return out.save();
+  }
+  function canSave() {
+    if (dl || dlState === "plain") return true;
+    toast(dlState === "wait" ? "保存機能を準備中です。数秒後にもう一度押してください" : "この表示では保存できません。ページを開き直してください");
+    return false;
+  }
+  async function saveFile(items, name, zipItems) {
+    if (!canSave()) return false;
+    libs();
+    try {
+      let data;
+      if (zipItems) {
+        const z = new JSZip();
+        for (const [n, its] of zipItems) z.file(n, await build(its));
+        data = await z.generateAsync({ type: "blob" });
+      } else data = new Blob([await build(items)], { type: "application/pdf" });
+      if (dlState === "plain") plainSave(data, name);
+      else await dl.save({ filename: name, data });
+      toast("保存しました：" + name);
+      return true;
+    } catch (e) {
+      if ((e == null ? void 0 : e.code) === "declined") toast("保存をキャンセルしました");
+      else if ((e == null ? void 0 : e.code) === "rate_limited") toast("保存の確認画面が開いています。閉じてからもう一度どうぞ");
+      else toast("保存できませんでした（" + ((e == null ? void 0 : e.code) || (e == null ? void 0 : e.message) || e) + "）");
+      return false;
+    }
+  }
+  async function busy(btn, fn) {
+    commitText();
+    const t = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "作成中…";
+    try {
+      await fn();
+    } finally {
+      btn.textContent = t;
+      ui();
+    }
+  }
+  $("#saveAll").onclick = (e) => busy(e.currentTarget, () => saveFile(pages, baseName() + ".pdf"));
+  $("#saveMerge").onclick = (e) => busy(e.currentTarget, () => saveFile(pages, baseName() + ".pdf"));
+  $("#saveSel").onclick = (e) => busy(e.currentTarget, () => saveFile(pages.filter((p) => p.chk), baseName() + "_抜粋.pdf"));
+  function parseRanges(s, n) {
+    s = s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248));
+    const out = [];
+    for (const part of s.split(/[,、，\s]+/).filter(Boolean)) {
+      const m = part.match(/^(\d+)(?:[-~〜ー－–](\d+))?$/);
+      if (!m) throw part;
+      let a = +m[1], b = m[2] ? +m[2] : a;
+      if (a > b) [a, b] = [b, a];
+      if (a < 1 || b > n) throw part;
+      out.push([a, b]);
+    }
+    return out;
+  }
+  $("#split").onclick = (e) => busy(e.currentTarget, async () => {
+    let rs;
+    const v = $("#ranges").value.trim();
+    try {
+      rs = v ? parseRanges(v, pages.length) : pages.map((_, i) => [i + 1, i + 1]);
+    } catch (bad) {
+      toast("「".concat(bad, "」はページ範囲として読めません（全").concat(pages.length, "ページ）"));
+      return;
+    }
+    if (!rs.length) return;
+    const parts = rs.map(([a, b]) => ["".concat(baseName(), "_").concat(a === b ? a : a + "-" + b, ".pdf"), pages.slice(a - 1, b)]);
+    if (parts.length === 1) {
+      await saveFile(parts[0][1], parts[0][0]);
+      return;
+    }
+    if (window.JSZip) {
+      if (await saveFile(null, baseName() + "_分割.zip", parts)) toast("".concat(parts.length, "個のPDFをZIPにまとめて保存しました"));
+      return;
+    }
+    for (const [n, its] of parts) {
+      if (!await saveFile(its, n)) return;
+    }
+  });
+  let rt;
+  const ro = new ResizeObserver(() => {
+    clearTimeout(rt);
+    rt = setTimeout(() => {
+      if (cur >= 0 && zoom === 1) renderPage();
+    }, 150);
+  });
+  ro.observe(view);
+  paintPal();
+  ui();
+  window.__appReady = true;
+})();
+
+</script>
+</body>
+</html>
