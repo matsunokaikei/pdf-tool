@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PDF編集ツール</title>
-<meta name="claude:search" content="ブラウザだけで使えるPDF編集ツール。複数のPDFを結合し、ページの並べ替え・回転・削除、ページ範囲での分割、テキスト・四角・丸・線・矢印・マーカー・白塗りの書き込みができる。左にページのサムネイル一覧、右に編集中のページが大きく表示される、Acrobatのような簡易PDFエディタ。ファイルはブラウザ内で処理される。">
+<meta name="claude:search" content="ブラウザだけで使えるPDF編集ツール。パスワードでのロック・ロック解除もできる。複数のPDFを結合し、ページの並べ替え・回転・削除、ページ範囲での分割、テキスト・四角・丸・線・矢印・マーカー・白塗りの書き込みができる。左にページのサムネイル一覧、右に編集中のページが大きく表示される、Acrobatのような簡易PDFエディタ。ファイルはブラウザ内で処理される。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@600&family=Inter:wght@400;600&display=swap">
 <style>
@@ -54,6 +54,8 @@ h1{font:600 26px/1.1 "Noto Serif JP",serif;margin:0}
     <label class="btn" style="display:inline-flex;align-items:center">PDFを開く／追加<input type="file" id="fin" accept="application/pdf,.pdf" multiple class="vh"></label>
     <input id="fname" placeholder="保存するファイル名.pdf" aria-label="保存ファイル名">
     <button class="primary" id="saveAll" data-need="pages">PDFを保存</button>
+    <button id="saveLock" data-need="pages" title="パスワードを付けて保存">ロックして保存</button>
+    <label class="btn" style="display:inline-flex;align-items:center" title="パスワード付きPDFのロックを外して保存">ロック解除<input type="file" id="funlock" accept="application/pdf,.pdf" multiple class="vh"></label>
     <p id="nodl" hidden>この表示では保存ができません。ページを開き直してください。</p>
   </div>
 </header>
@@ -213,11 +215,35 @@ input[type=color]{width:34px;height:34px;padding:0;border:1px solid var(--line);
     </nav>
   </main>
 </div>
+<style>
+.dlg{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:30;padding:16px}
+.dlg[hidden]{display:none}
+.dbox{background:var(--bg);color:var(--ink);width:min(440px,100%);border-radius:12px;padding:22px;display:grid;gap:12px;box-shadow:0 12px 40px #0005;border-top:6px solid var(--red)}
+.dbox h2{font:600 20px/1.2 "Noto Serif JP",serif;margin:0}
+.dbox p{margin:0;font-size:14px;color:var(--mut)}
+.dbox label{display:grid;gap:4px;font-size:13px;font-weight:600}
+.dbox label[hidden]{display:none}
+.dbox input[type=password],.dbox input[type=text]{height:44px;border:1px solid var(--line);border-radius:6px;padding:0 10px;font-size:16px;background:var(--bg)}
+.dbox .chk{display:flex;gap:8px;align-items:center;font-weight:400}.dbox .chk input{width:18px;height:18px}
+.dbox .err{color:var(--red);font-weight:600;min-height:1em}
+.dact{display:flex;justify-content:flex-end;gap:8px}
+</style>
+<div id="dlg" class="dlg" hidden role="dialog" aria-modal="true" aria-labelledby="dlgT">
+  <form class="dbox" autocomplete="off">
+    <h2 id="dlgT"></h2><p id="dlgM"></p>
+    <label>パスワード<input type="password" id="pw1" autocomplete="off"></label>
+    <label id="pw2w">もう一度入力<input type="password" id="pw2" autocomplete="off"></label>
+    <label class="chk"><input type="checkbox" id="pwShow">パスワードを表示する</label>
+    <label class="chk" id="restw"><input type="checkbox" id="pwRest">編集・コピーを禁止する（印刷はできます）</label>
+    <p id="dlgE" class="err" role="alert"></p>
+    <div class="dact"><button type="button" id="dlgNo">キャンセル</button><button class="primary" type="submit">OK</button></div>
+  </form>
+</div>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script async src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/legacy/build/pdf.min.js"></script>
 <script async src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/legacy/build/pdf.worker.min.js"></script>
-<script async src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1/dist/pdf-lib.min.js"></script>
 <script async src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 (function() {
@@ -297,8 +323,23 @@ input[type=color]{width:34px;height:34px;padding:0;border:1px solid var(--line);
     for (const f of files) {
       try {
         const bytes = new Uint8Array(await f.arrayBuffer());
-        const pj = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, isOffscreenCanvasSupported: false, useWorkerFetch: false, disableFontFace: false }).promise;
-        const d = docs.push({ name: f.name, bytes, pj, lib: null }) - 1;
+        let pj = null, pw = null;
+        for (; ; ) {
+          try {
+            pj = await pdfjsLib.getDocument({ data: bytes.slice(), password: pw == null ? void 0 : pw, isEvalSupported: false, isOffscreenCanvasSupported: false, useWorkerFetch: false, disableFontFace: false }).promise;
+            break;
+          } catch (e) {
+            if (!e || e.name !== "PasswordException") throw e;
+            const r = await ask({ title: "ロックされたPDF", msg: "「".concat(f.name, "」はパスワードで保護されています。パスワードを入力すると、ロックを外した状態で編集できます。"), err: e.code === 2 ? "パスワードが違います" : "" });
+            if (!r) break;
+            pw = r.pw;
+          }
+        }
+        if (!pj) {
+          toast(f.name + " の読み込みを取りやめました");
+          continue;
+        }
+        const d = docs.push({ name: f.name, bytes, pj, lib: null, pw }) - 1;
         for (let i = 0; i < pj.numPages; i++) {
           const pg = await pj.getPage(i + 1);
           const v = pg.view;
@@ -968,16 +1009,35 @@ input[type=color]{width:34px;height:34px;padding:0;border:1px solid var(--line);
       page.drawImage(img, { x: p.x, y: p.y, width: a.w, height: a.h, rotate: L.degrees(R) });
     }
   }
-  async function build(items) {
+  async function loadLib(bytes, pw) {
+    try {
+      return await L.PDFDocument.load(bytes, { password: pw == null ? "" : pw });
+    } catch (e) {
+      if (/password/i.test(e && e.message || "")) throw e;
+      return L.PDFDocument.load(bytes, { ignoreEncryption: true });
+    }
+  }
+  function randPw() {
+    const a = new Uint8Array(18);
+    crypto.getRandomValues(a);
+    return Array.from(a, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  function lockDoc(out, lock) {
+    const all = { printing: "highResolution", modifying: true, copying: true, annotating: true, fillingForms: true, contentAccessibility: true, documentAssembly: true };
+    const lim = { printing: "highResolution", modifying: false, copying: false, annotating: false, fillingForms: true, contentAccessibility: true, documentAssembly: false };
+    out.encrypt({ userPassword: lock.pw, ownerPassword: lock.restrict ? randPw() : lock.pw, permissions: lock.restrict ? lim : all });
+  }
+  async function build(items, lock) {
     const out = await L.PDFDocument.create();
     for (const pg of items) {
       const D = docs[pg.d];
-      if (!D.lib) D.lib = await L.PDFDocument.load(D.bytes, { ignoreEncryption: true });
+      if (!D.lib) D.lib = await loadLib(D.bytes, D.pw);
       const [cp] = await out.copyPages(D.lib, [pg.p]);
       out.addPage(cp);
       cp.setRotation(L.degrees(tot(pg)));
       for (const a of pg.ann) await drawOut(out, cp, pg, a);
     }
+    if (lock) lockDoc(out, lock);
     return out.save();
   }
   function canSave() {
@@ -985,19 +1045,19 @@ input[type=color]{width:34px;height:34px;padding:0;border:1px solid var(--line);
     toast(dlState === "wait" ? "保存機能を準備中です。数秒後にもう一度押してください" : "この表示では保存できません。ページを開き直してください");
     return false;
   }
-  async function saveFile(items, name, zipItems) {
+  async function saveFile(items, name, zipItems, lock) {
     if (!canSave()) return false;
     libs();
     try {
       let data;
       if (zipItems) {
         const z = new JSZip();
-        for (const [n, its] of zipItems) z.file(n, await build(its));
+        for (const [n, its] of zipItems) z.file(n, await build(its, lock));
         data = await z.generateAsync({ type: "blob" });
-      } else data = new Blob([await build(items)], { type: "application/pdf" });
+      } else data = new Blob([await build(items, lock)], { type: "application/pdf" });
       if (dlState === "plain") plainSave(data, name);
       else await dl.save({ filename: name, data });
-      toast("保存しました：" + name);
+      toast((lock ? "パスワードを付けて保存しました：" : "保存しました：") + name);
       return true;
     } catch (e) {
       if ((e == null ? void 0 : e.code) === "declined") toast("保存をキャンセルしました");
@@ -1019,6 +1079,124 @@ input[type=color]{width:34px;height:34px;padding:0;border:1px solid var(--line);
     }
   }
   $("#saveAll").onclick = (e) => busy(e.currentTarget, () => saveFile(pages, baseName() + ".pdf"));
+  $("#saveLock").onclick = (e) => {
+    const btn = e.currentTarget;
+    commitText();
+    ask({ title: "ロックして保存", msg: "PDFを開くときに必要なパスワードを決めてください。忘れると開けなくなるのでご注意ください。", confirm: true, restrict: true }).then((r) => {
+      if (r) busy(btn, () => saveFile(pages, baseName() + ".pdf", null, r));
+    });
+  };
+  async function saveBlob(data, name, msg) {
+    if (!canSave()) return false;
+    try {
+      if (dlState === "plain") plainSave(data, name);
+      else await dl.save({ filename: name, data });
+      toast(msg + name);
+      return true;
+    } catch (e) {
+      toast(e && e.code === "declined" ? "保存をキャンセルしました" : "保存できませんでした（" + (e && (e.code || e.message) || e) + "）");
+      return false;
+    }
+  }
+  async function unlockFiles(fl) {
+    const files = [...fl].filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+    if (!files.length) {
+      toast("PDFファイルを選んでください");
+      return;
+    }
+    if (!libs()) {
+      toast("部品を読み込み中です。数秒後にもう一度お試しください");
+      return;
+    }
+    const outs = [];
+    for (const f of files) {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      let probe;
+      try {
+        probe = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+      } catch (e) {
+        toast("「".concat(f.name, "」を読めませんでした"));
+        continue;
+      }
+      if (!probe.isEncrypted) {
+        toast("「".concat(f.name, "」はロックされていません"));
+        continue;
+      }
+      let doc = null, err = "";
+      try {
+        doc = await L.PDFDocument.load(bytes, { password: "" });
+      } catch (e) {
+      }
+      while (!doc) {
+        const r = await ask({ title: "ロック解除", msg: "「".concat(f.name, "」のパスワードを入力してください。"), err });
+        if (!r) break;
+        try {
+          doc = await L.PDFDocument.load(bytes, { password: r.pw });
+        } catch (e) {
+          if (/password/i.test(e && e.message || "")) err = "パスワードが違います";
+          else {
+            toast("「".concat(f.name, "」は解除できませんでした（").concat(e && e.message || e, "）"));
+            break;
+          }
+        }
+      }
+      if (doc) outs.push([f.name.replace(/\.pdf$/i, "") + "_解除.pdf", await doc.save()]);
+    }
+    if (!outs.length) return;
+    if (outs.length === 1) return saveBlob(new Blob([outs[0][1]], { type: "application/pdf" }), outs[0][0], "ロックを解除して保存しました：");
+    const z = new JSZip();
+    outs.forEach(([n, b]) => z.file(n, b));
+    return saveBlob(await z.generateAsync({ type: "blob" }), "ロック解除_".concat(outs.length, "件.zip"), "ロックを解除して保存しました：");
+  }
+  $("#funlock").onchange = (e) => {
+    const fl = [...e.target.files];
+    e.target.value = "";
+    unlockFiles(fl);
+  };
+  function ask(o) {
+    return new Promise((res) => {
+      const d = $("#dlg"), f = d.querySelector("form"), p1 = $("#pw1"), p2 = $("#pw2");
+      $("#dlgT").textContent = o.title;
+      $("#dlgM").textContent = o.msg;
+      $("#dlgE").textContent = o.err || "";
+      p1.value = "";
+      p2.value = "";
+      p1.type = p2.type = "password";
+      $("#pwShow").checked = false;
+      $("#pwRest").checked = false;
+      $("#pw2w").hidden = !o.confirm;
+      $("#restw").hidden = !o.restrict;
+      d.hidden = false;
+      setTimeout(() => p1.focus(), 30);
+      const done = (v) => {
+        d.hidden = true;
+        f.onsubmit = null;
+        $("#dlgNo").onclick = null;
+        d.onkeydown = null;
+        res(v);
+      };
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        const v = p1.value;
+        if (!v && o.confirm) {
+          $("#dlgE").textContent = "パスワードを入力してください";
+          return;
+        }
+        if (o.confirm && v !== p2.value) {
+          $("#dlgE").textContent = "2回の入力が一致しません";
+          return;
+        }
+        done({ pw: v, restrict: $("#pwRest").checked });
+      };
+      $("#dlgNo").onclick = () => done(null);
+      d.onkeydown = (e) => {
+        if (e.key === "Escape") done(null);
+      };
+    });
+  }
+  $("#pwShow").onchange = (e) => {
+    $("#pw1").type = $("#pw2").type = e.target.checked ? "text" : "password";
+  };
   $("#saveMerge").onclick = (e) => busy(e.currentTarget, () => saveFile(pages, baseName() + ".pdf"));
   $("#saveSel").onclick = (e) => busy(e.currentTarget, () => saveFile(pages.filter((p) => p.chk), baseName() + "_抜粋.pdf"));
   function parseRanges(s, n) {
